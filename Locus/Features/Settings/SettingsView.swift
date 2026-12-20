@@ -31,6 +31,21 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Appearance") {
+                    Picker("Theme", selection: $session.appearance) {
+                        ForEach(AppAppearance.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Picker("Map style", selection: $session.mapStyleIndex) {
+                        Text("Standard").tag(0)
+                        Text("Hybrid").tag(1)
+                        Text("Satellite").tag(2)
+                    }
+                }
+
                 Section("Simulation") {
                     Toggle("Natural GPS drift", isOn: $session.driftEnabled)
                     if session.driftEnabled {
@@ -49,12 +64,6 @@ struct SettingsView: View {
 
                     Toggle("Smooth glide on teleport", isOn: $session.glideOnTeleport)
                     Toggle("Loop routes by default", isOn: $session.loopRoute)
-
-                    Picker("Map style", selection: $session.mapStyleIndex) {
-                        Text("Standard").tag(0)
-                        Text("Hybrid").tag(1)
-                        Text("Satellite").tag(2)
-                    }
                 }
 
                 Section {
@@ -617,5 +626,122 @@ struct UpdateOnboardingSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Post-Install / Post-Update "What's New" Sheet
+
+struct WhatsNewItem: Identifiable {
+    let id = UUID()
+    let icon: String
+    let title: String
+    let detail: String
+}
+
+enum WhatsNewStore {
+    private static let key = "locus.app.lastSeenVersion"
+
+    static var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3"
+    }
+
+    static var shouldShow: Bool {
+        UserDefaults.standard.string(forKey: key) != currentVersion
+    }
+
+    static func markSeen() {
+        UserDefaults.standard.set(currentVersion, forKey: key)
+    }
+
+    static let currentHighlights: [WhatsNewItem] = [
+        WhatsNewItem(
+            icon: "circle.lefthalf.filled",
+            title: "Dark Mode & Liquid Glass",
+            detail: "Choose System, Light, or Dark appearance in Settings with adaptive Liquid Glass styling."
+        ),
+        WhatsNewItem(
+            icon: "map.fill",
+            title: "Satellite Zoom Fixed",
+            detail: "Smooth pinch-to-zoom and panning now work properly in Standard, Hybrid, and Satellite map modes."
+        ),
+        WhatsNewItem(
+            icon: "point.topleft.down.to.point.bottomright.curvepath",
+            title: "Dedicated Route Settings",
+            detail: "Preview map taps before adding points, set custom route speeds, pause at waypoints, loop, or snap to roads."
+        ),
+        WhatsNewItem(
+            icon: "location.fill",
+            title: "Smart Real Location & Joystick",
+            detail: "Starts at your real location, preserves map state across tabs, and walks off your current position."
+        ),
+        WhatsNewItem(
+            icon: "arrow.down.app.fill",
+            title: "In-App GitHub Updater",
+            detail: "Automatically notifies you when a new IPA release is published on GitHub."
+        )
+    ]
+}
+
+struct WhatsNewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    VStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(LocusTheme.accent.opacity(0.14))
+                                .frame(width: 72, height: 72)
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 32, weight: .semibold))
+                                .foregroundStyle(LocusTheme.accent)
+                        }
+                        Text("What's New in v\(WhatsNewStore.currentVersion)")
+                            .font(.title2.bold())
+                            .foregroundStyle(LocusTheme.textPrimary)
+                        Text("Here’s what changed in this version of Locus.")
+                            .font(.subheadline)
+                            .foregroundStyle(LocusTheme.textSecondary)
+                    }
+                    .padding(.top, 12)
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(WhatsNewStore.currentHighlights) { item in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: item.icon)
+                                    .font(.title3)
+                                    .foregroundStyle(LocusTheme.accent)
+                                    .frame(width: 28)
+                                    .padding(.top, 2)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(LocusTheme.textPrimary)
+                                    Text(item.detail)
+                                        .font(.footnote)
+                                        .foregroundStyle(LocusTheme.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                    Button("Continue") {
+                        WhatsNewStore.markSeen()
+                        dismiss()
+                    }
+                    .buttonStyle(LocusPrimaryButtonStyle())
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .interactiveDismissDisabled()
+        .presentationDetents([.large])
     }
 }

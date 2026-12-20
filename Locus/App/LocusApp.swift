@@ -25,7 +25,7 @@ struct LocusApp: App {
             }
             .environmentObject(session)
             .environmentObject(pairing)
-            .preferredColorScheme(.light)
+            .preferredColorScheme(session.appearance.colorScheme)
             .onOpenURL { url in
                 handleIncoming(url)
             }

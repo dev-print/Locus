@@ -1,8 +1,33 @@
 import CoreLocation
 import Foundation
 import MapKit
+import SwiftUI
 import UIKit
 import UserNotifications
+
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
 
 enum AppTab: String, CaseIterable, Identifiable {
     case teleport
@@ -121,6 +146,9 @@ final class SpoofSession: ObservableObject {
         }
     }
     @Published var mapStyleIndex: Int = 0
+    @Published var appearance: AppAppearance {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: appearanceKey) }
+    }
     @Published var lastError: String?
     @Published var isBusy = false
     @Published var joystickActive = false
@@ -201,10 +229,13 @@ final class SpoofSession: ObservableObject {
     private let routeSnapKey = "locus.route.snapToRoads"
     private let routePauseKey = "locus.route.pauseAtWaypoints"
     private let routeDwellKey = "locus.route.dwellSeconds"
+    private let appearanceKey = "locus.appearance"
 
     init() {
         favorites = SavedPlace.load(key: favoritesKey)
         recents = SavedPlace.load(key: recentsKey)
+        let savedAppearance = UserDefaults.standard.string(forKey: appearanceKey) ?? AppAppearance.system.rawValue
+        appearance = AppAppearance(rawValue: savedAppearance) ?? .system
         driftEnabled = UserDefaults.standard.object(forKey: driftEnabledKey) as? Bool ?? true
         let savedRadius = UserDefaults.standard.double(forKey: driftRadiusKey)
         driftRadiusMeters = savedRadius > 0 ? savedRadius : 3.5

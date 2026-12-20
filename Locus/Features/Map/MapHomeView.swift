@@ -28,9 +28,9 @@ struct MapHomeView: View {
 
     private var mapStyle: MapStyle {
         switch session.mapStyleIndex {
-        case 1: return .hybrid(elevation: .flat)
-        case 2: return .imagery(elevation: .flat)
-        default: return .standard(elevation: .flat)
+        case 1: return .hybrid(elevation: .realistic)
+        case 2: return .imagery(elevation: .realistic)
+        default: return .standard(elevation: .realistic)
         }
     }
 
@@ -56,7 +56,7 @@ struct MapHomeView: View {
     var body: some View {
         ZStack {
             MapReader { proxy in
-                Map(position: $position) {
+                Map(position: $position, interactionModes: .all) {
                     UserAnnotation()
 
                     if activeTab == .teleport, let pin = session.pin {

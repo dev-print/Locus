@@ -7,6 +7,7 @@ struct RootView: View {
     @StateObject private var updater = UpdateChecker.shared
     @State private var selectedTab: AppTab = .teleport
     @State private var showUpdateOnboarding = false
+    @State private var showWhatsNew = false
 
     private var isMapTab: Bool {
         selectedTab == .teleport || selectedTab == .joystick || selectedTab == .route
@@ -40,15 +41,23 @@ struct RootView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 6)
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .onChange(of: selectedTab) { _, newTab in
             if newTab != .joystick && session.joystickActive {
                 session.stopJoystick()
             }
         }
+        .onAppear {
+            if WhatsNewStore.shouldShow {
+                showWhatsNew = true
+            }
+        }
+        .sheet(isPresented: $showWhatsNew) {
+            WhatsNewSheet()
+        }
         .task {
             await updater.checkForUpdates(manual: false)
-            if updater.availableRelease != nil {
+            if !showWhatsNew && updater.availableRelease != nil {
                 showUpdateOnboarding = true
             }
         }
