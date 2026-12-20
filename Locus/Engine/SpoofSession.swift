@@ -108,8 +108,11 @@ enum SpoofStatus: Equatable {
 @MainActor
 final class SpoofSession: ObservableObject {
     @Published var status: SpoofStatus = .idle
-    @Published var pin: CLLocationCoordinate2D? = CLLocationCoordinate2D(latitude: 37.33182, longitude: -122.03118)
+    @Published var pin: CLLocationCoordinate2D? = nil
     @Published var simulated: CLLocationCoordinate2D?
+    @Published var realCoordinatePublished: CLLocationCoordinate2D?
+    @Published var focusCoordinate: CLLocationCoordinate2D?
+    @Published var focusToken = UUID()
     @Published var travelMode: TravelMode = .drive {
         didSet {
             if !useCustomSpeed {
@@ -172,6 +175,16 @@ final class SpoofSession: ObservableObject {
         glideOnTeleport = UserDefaults.standard.bool(forKey: glideKey)
         loopRoute = UserDefaults.standard.bool(forKey: loopRouteKey)
         customSpeedKmh = TravelMode.drive.defaultKmh
+        locationKeeper.onCoordinateUpdate = { [weak self] coord in
+            Task { @MainActor in
+                self?.realCoordinatePublished = coord
+            }
+        }
+    }
+
+    func requestCameraFocus(on coordinate: CLLocationCoordinate2D) {
+        focusCoordinate = coordinate
+        focusToken = UUID()
     }
 
     var effectiveSpeedMetersPerSecond: CLLocationSpeed {
@@ -206,7 +219,7 @@ final class SpoofSession: ObservableObject {
             glideTo(coordinate, from: current, pairing: pairing)
         } else {
             glideTask?.cancel()
-            apply(coordinate, pairing: pairing, markRecent: true)
+            apply(coordinate, pairing: pairing, markRecent: true, updatePin: true)
         }
     }
 
@@ -273,13 +286,23 @@ final class SpoofSession: ObservableObject {
             lastError = "Import an RPPairing file in Settings first."
             return
         }
-        let start = simulated ?? pin ?? locationKeeper.lastKnownCoordinate
+        // Cancel any running route/glide before taking manual control.
+        routeTask?.cancel()
+        routeTask = nil
+        glideTask?.cancel()
+        glideTask = nil
+        isRoutePlaying = false
+        isRoutePaused = false
+
+        // Always walk from the active spoofed position or REAL device GPS first,
+        // never jumping to a dropped teleport pin if the user has a real fix.
+        let start = simulated ?? locationKeeper.lastKnownCoordinate ?? realCoordinatePublished ?? pin
         guard let start else {
-            lastError = "Drop a pin or teleport somewhere before using the joystick."
+            lastError = "Waiting for your current location. Allow Location access or teleport first."
             return
         }
         if simulated == nil {
-            apply(start, pairing: pairing, markRecent: false)
+            apply(start, pairing: pairing, markRecent: false, updatePin: false)
         }
         joystickActive = true
         joystickTimer?.invalidate()
@@ -368,8 +391,10 @@ final class SpoofSession: ObservableObject {
             } while shouldLoop && !Task.isCancelled
 
             await MainActor.run {
-                self.isRoutePlaying = false
-                self.isRoutePaused = false
+                if !Task.isCancelled {
+                    self.isRoutePlaying = false
+                    self.isRoutePaused = false
+                }
             }
         }
     }
@@ -441,7 +466,7 @@ final class SpoofSession: ObservableObject {
         return false
     }
 
-    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool) {
+    private func apply(_ coordinate: CLLocationCoordinate2D, pairing: PairingStore, markRecent: Bool, updatePin: Bool = false) {
         if status == .idle || status.isDropped {
             status = .connecting
         }
@@ -456,7 +481,9 @@ final class SpoofSession: ObservableObject {
         switch result {
         case .success:
             simulated = coordinate
-            pin = coordinate
+            if updatePin {
+                pin = coordinate
+            }
             status = .active
             lastError = nil
             if isRecording {

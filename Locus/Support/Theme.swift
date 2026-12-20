@@ -11,11 +11,11 @@ enum LocusTheme {
     static let routeEnd = Color(red: 0.878, green: 0.267, blue: 0.247)     // #E0443F
 
     static let surface = Color.white
-    static let surfaceMuted = Color(red: 0.941, green: 0.953, blue: 0.965) // #F0F3F6
-    static let border = Color(red: 0.824, green: 0.855, blue: 0.890)       // #D2DAE3
+    static let surfaceMuted = Color(red: 0.941, green: 0.953, blue: 0.965).opacity(0.75)
+    static let border = Color.white.opacity(0.55)
     static let textPrimary = Color(red: 0.051, green: 0.145, blue: 0.251)  // #0D2540
-    static let textSecondary = Color(red: 0.443, green: 0.486, blue: 0.537) // #717C89
-    static let panelStroke = Color.black.opacity(0.06)
+    static let textSecondary = Color(red: 0.380, green: 0.427, blue: 0.482) // #616D7B
+    static let panelStroke = Color.white.opacity(0.65)
 
     static let statusGood = Color(red: 0.133, green: 0.725, blue: 0.369)
     static let statusWarn = Color(red: 0.957, green: 0.620, blue: 0.043)
@@ -28,20 +28,48 @@ enum LocusGlassStyle {
     case interactive
 }
 
-/// Clean floating card surface matching the reference screenshots.
+/// Liquid Glass on iOS 26+; frosted ultraThinMaterial fallback with specular border on iOS 18–25.
 struct LocusGlassModifier<S: Shape>: ViewModifier {
     var style: LocusGlassStyle
     var shape: S
     var tint: Color?
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                shape.fill(tint ?? LocusTheme.surface)
-                    .shadow(color: Color.black.opacity(0.08), radius: 16, x: 0, y: 6)
-            }
-            .overlay(shape.stroke(LocusTheme.panelStroke, lineWidth: 1))
-            .contentShape(shape)
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(glass, in: shape)
+                .contentShape(shape)
+        } else {
+            content
+                .background {
+                    shape.fill(.ultraThinMaterial)
+                    if let tint {
+                        shape.fill(tint.opacity(0.28))
+                    } else {
+                        shape.fill(Color.white.opacity(style == .clear ? 0.22 : 0.48))
+                    }
+                }
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.85), Color.white.opacity(0.25)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+                .contentShape(shape)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private var glass: Glass {
+        var g: Glass = style == .clear ? .clear : .regular
+        if style == .interactive { g = g.interactive() }
+        if let tint { g = g.tint(tint) }
+        return g
     }
 }
 
@@ -55,12 +83,12 @@ struct LocusSecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? LocusTheme.accent.opacity(0.10) : LocusTheme.surfaceMuted)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? LocusTheme.accent.opacity(0.14) : Color.white.opacity(0.55))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isSelected ? LocusTheme.accent.opacity(0.55) : LocusTheme.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(isSelected ? LocusTheme.accent.opacity(0.55) : Color.white.opacity(0.70), lineWidth: 1)
             )
             .opacity(configuration.isPressed ? 0.78 : 1.0)
     }
@@ -76,9 +104,14 @@ struct LocusPrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 11)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(color)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(color.opacity(0.95))
             )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(0.28), lineWidth: 1)
+            )
+            .shadow(color: color.opacity(0.28), radius: 8, x: 0, y: 4)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
     }
 }

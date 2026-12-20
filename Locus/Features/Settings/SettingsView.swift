@@ -308,6 +308,7 @@ struct PlacesView: View {
     private func placeButton(_ place: SavedPlace) -> some View {
         Button {
             session.pin = place.coordinate
+            session.requestCameraFocus(on: place.coordinate)
             if pairing.hasPairingFile {
                 session.teleport(to: place.coordinate, pairing: pairing)
             }

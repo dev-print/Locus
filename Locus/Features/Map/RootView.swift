@@ -6,29 +6,41 @@ struct RootView: View {
     @EnvironmentObject private var pairing: PairingStore
     @State private var selectedTab: AppTab = .teleport
 
+    private var isMapTab: Bool {
+        selectedTab == .teleport || selectedTab == .joystick || selectedTab == .route
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .bottom) {
             ZStack {
-                switch selectedTab {
-                case .teleport, .joystick, .route:
-                    MapHomeView(activeTab: selectedTab)
-                case .places:
+                // Keep MapHomeView mounted at all times so switching to Places or Settings
+                // never resets the camera, waypoints, routes, or search state.
+                MapHomeView(activeTab: selectedTab)
+                    .opacity(isMapTab ? 1 : 0)
+                    .allowsHitTesting(isMapTab)
+
+                if selectedTab == .places {
                     PlacesView(isEmbeddedTab: true) {
                         selectedTab = .teleport
                     }
-                case .settings:
+                    .transition(.opacity)
+                }
+
+                if selectedTab == .settings {
                     SettingsView(isEmbeddedTab: true)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.bottom, isMapTab ? 0 : 72)
 
             LocusTabBar(selectedTab: $selectedTab)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
         }
         .background(Color.white.ignoresSafeArea())
         .onChange(of: selectedTab) { _, newTab in
-            if newTab == .joystick && !session.joystickActive && pairing.hasPairingFile {
-                // Keep joystick ready for instant dragging once user taps or drags.
-            } else if newTab != .joystick && session.joystickActive {
+            if newTab != .joystick && session.joystickActive {
                 session.stopJoystick()
             }
         }
@@ -47,33 +59,39 @@ struct LocusTabBar: View {
     @Binding var selectedTab: AppTab
 
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-                .overlay(Color.black.opacity(0.06))
-
-            HStack(spacing: 0) {
-                ForEach(AppTab.allCases) { tab in
-                    let isSelected = selectedTab == tab
-                    Button {
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
                         selectedTab = tab
-                    } label: {
-                        VStack(spacing: 4) {
-                            tabIcon(for: tab, selected: isSelected)
-                                .frame(height: 24)
-                            Text(tab.title)
-                                .font(.caption2.weight(isSelected ? .semibold : .medium))
-                        }
-                        .foregroundStyle(isSelected ? LocusTheme.accent : LocusTheme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 9)
-                        .padding(.bottom, 6)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    VStack(spacing: 4) {
+                        tabIcon(for: tab, selected: isSelected)
+                            .frame(height: 22)
+                        Text(tab.title)
+                            .font(.caption2.weight(isSelected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(isSelected ? LocusTheme.accent : LocusTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(LocusTheme.accent.opacity(0.12))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 3)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
-            .background(Color.white)
         }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .locusGlass(.regular, in: Capsule())
     }
 
     @ViewBuilder
@@ -81,25 +99,25 @@ struct LocusTabBar: View {
         switch tab {
         case .teleport:
             Image(systemName: selected ? "mappin.circle.fill" : "mappin.and.ellipse")
-                .font(.system(size: 21, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
         case .joystick:
             ZStack {
                 Circle()
-                    .stroke(selected ? LocusTheme.accent : LocusTheme.textSecondary, lineWidth: selected ? 2.5 : 2.2)
-                    .frame(width: 21, height: 21)
+                    .stroke(selected ? LocusTheme.accent : LocusTheme.textSecondary, lineWidth: selected ? 2.4 : 2.0)
+                    .frame(width: 20, height: 20)
                 Circle()
                     .fill(selected ? LocusTheme.accent : LocusTheme.textSecondary)
                     .frame(width: 5.5, height: 5.5)
             }
         case .route:
             Image(systemName: "car.fill")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 19, weight: .semibold))
         case .places:
             Image(systemName: "star.fill")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 19, weight: .semibold))
         case .settings:
             Image(systemName: selected ? "gearshape.fill" : "gearshape")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 19, weight: .semibold))
         }
     }
 }
@@ -177,9 +195,9 @@ struct StatusBarView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(LocusTheme.textPrimary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .locusGlass(.regular, in: Capsule())
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .locusGlass(.clear, in: Capsule())
     }
 
     private func refreshTunnel() {
@@ -195,11 +213,11 @@ struct IconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.body.weight(.semibold))
-                .frame(width: 40, height: 40)
+                .frame(width: 38, height: 38)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .locusGlass(.regular, in: Circle())
+        .locusGlass(.interactive, in: Circle())
         .foregroundStyle(LocusTheme.textPrimary)
     }
 }

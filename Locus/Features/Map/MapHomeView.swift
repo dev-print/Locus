@@ -9,13 +9,8 @@ struct MapHomeView: View {
     @EnvironmentObject private var pairing: PairingStore
 
     @StateObject private var search = PlaceSearchCompleter()
-    @State private var position: MapCameraPosition = .region(
-        MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 37.33182, longitude: -122.03118),
-            latitudinalMeters: 900,
-            longitudinalMeters: 900
-        )
-    )
+    @State private var position: MapCameraPosition = .userLocation(fallback: .automatic)
+    @State private var hasCenteredOnRealLocation = false
     @State private var searchText = ""
     @FocusState private var searchFocused: Bool
 
@@ -109,7 +104,7 @@ struct MapHomeView: View {
                         }
                     }
 
-                    if activeTab == .joystick, let current = session.simulated ?? session.pin {
+                    if activeTab == .joystick, let current = session.simulated ?? session.realCoordinatePublished ?? session.realCoordinate {
                         Annotation("", coordinate: current) {
                             ZStack {
                                 Circle()
@@ -172,9 +167,21 @@ struct MapHomeView: View {
         }
         .onAppear {
             session.startLocationUpdates()
-            if let real = session.realCoordinate, session.pin == nil {
-                session.pin = real
-                position = .region(MKCoordinateRegion(center: real, latitudinalMeters: 900, longitudinalMeters: 900))
+            if !hasCenteredOnRealLocation, let real = session.realCoordinatePublished ?? session.realCoordinate {
+                hasCenteredOnRealLocation = true
+                centerMap(on: real, meters: 900)
+            }
+        }
+        .onChange(of: session.realCoordinatePublished?.latitude) { _, _ in
+            guard !hasCenteredOnRealLocation, !session.isSpoofing,
+                  let real = session.realCoordinatePublished else { return }
+            hasCenteredOnRealLocation = true
+            centerMap(on: real, meters: 900)
+        }
+        .onChange(of: session.focusToken) { _, _ in
+            if let target = session.focusCoordinate {
+                hasCenteredOnRealLocation = true
+                centerMap(on: target, meters: 1000)
             }
         }
         .onChange(of: session.pin?.latitude) { _, newValue in
@@ -262,7 +269,7 @@ struct MapHomeView: View {
             .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, 12)
+        .padding(.bottom, 78)
     }
 
     private var teleportCard: some View {
@@ -586,10 +593,12 @@ struct MapHomeView: View {
     private func goToCurrentLocation() {
         if session.isSpoofing, let sim = session.simulated {
             centerMap(on: sim)
-        } else if let real = session.realCoordinate {
+        } else if let real = session.realCoordinatePublished ?? session.realCoordinate {
             centerMap(on: real)
         } else {
-            centerMap(on: CLLocationCoordinate2D(latitude: 37.33182, longitude: -122.03118), meters: 1500)
+            withAnimation(.easeInOut(duration: 0.3)) {
+                position = .userLocation(followsHeading: false, fallback: .automatic)
+            }
         }
     }
 
