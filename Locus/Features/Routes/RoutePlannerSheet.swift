@@ -19,32 +19,50 @@ struct RoutePlannerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Travel mode & playback") {
-                    Picker("Mode", selection: $session.travelMode) {
+                Section("Route settings") {
+                    Picker("Route mode", selection: $session.routeTravelMode) {
                         ForEach(TravelMode.allCases) { mode in
                             Label(mode.title, systemImage: mode.icon).tag(mode)
                         }
                     }
-                    Toggle("Loop route", isOn: $session.loopRoute)
+
+                    Toggle("Custom route speed", isOn: $session.routeUseOwnSpeed)
+
                     HStack {
                         Text("Speed")
                         Spacer()
-                        Text("\(session.displaySpeedKmh) km/h")
+                        Text("\(session.displayRouteSpeedKmh) km/h")
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
                     Slider(
                         value: Binding(
-                            get: { session.customSpeedKmh },
+                            get: { session.routeSpeedKmh },
                             set: {
-                                session.useCustomSpeed = true
-                                session.customSpeedKmh = $0
+                                session.routeUseOwnSpeed = true
+                                session.routeSpeedKmh = $0
                             }
                         ),
-                        in: 3...120,
+                        in: 1...300,
                         step: 1
                     )
                     .tint(LocusTheme.accent)
+
+                    Toggle("Natural speed variation", isOn: $session.routeSpeedVariation)
+                    Toggle("Snap to roads & footpaths", isOn: $session.routeSnapToRoads)
+                    Toggle("Pause at waypoints", isOn: $session.routePauseAtWaypoints)
+                    if session.routePauseAtWaypoints {
+                        HStack {
+                            Text("Waypoint pause")
+                            Spacer()
+                            Text("\(Int(session.routeWaypointDwellSeconds)) s")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(value: $session.routeWaypointDwellSeconds, in: 1...30, step: 1)
+                            .tint(LocusTheme.accent)
+                    }
+                    Toggle("Loop route", isOn: $session.loopRoute)
                 }
 
                 Section("Waypoints (\(waypoints.count))") {

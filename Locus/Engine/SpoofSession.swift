@@ -140,6 +140,35 @@ final class SpoofSession: ObservableObject {
     }
     @Published var useCustomSpeed = false
     @Published var customSpeedKmh: Double = 28.0
+
+    // Dedicated route-only settings
+    @Published var routeTravelMode: TravelMode {
+        didSet {
+            UserDefaults.standard.set(routeTravelMode.rawValue, forKey: routeModeKey)
+            if !routeUseOwnSpeed {
+                routeSpeedKmh = routeTravelMode.defaultKmh
+            }
+        }
+    }
+    @Published var routeUseOwnSpeed: Bool {
+        didSet { UserDefaults.standard.set(routeUseOwnSpeed, forKey: routeUseOwnSpeedKey) }
+    }
+    @Published var routeSpeedKmh: Double {
+        didSet { UserDefaults.standard.set(routeSpeedKmh, forKey: routeSpeedKey) }
+    }
+    @Published var routeSpeedVariation: Bool {
+        didSet { UserDefaults.standard.set(routeSpeedVariation, forKey: routeVariationKey) }
+    }
+    @Published var routeSnapToRoads: Bool {
+        didSet { UserDefaults.standard.set(routeSnapToRoads, forKey: routeSnapKey) }
+    }
+    @Published var routePauseAtWaypoints: Bool {
+        didSet { UserDefaults.standard.set(routePauseAtWaypoints, forKey: routePauseKey) }
+    }
+    @Published var routeWaypointDwellSeconds: Double {
+        didSet { UserDefaults.standard.set(routeWaypointDwellSeconds, forKey: routeDwellKey) }
+    }
+
     @Published var isRoutePaused = false
     @Published var isRoutePlaying = false
 
@@ -165,6 +194,13 @@ final class SpoofSession: ObservableObject {
     private let driftRadiusKey = "locus.drift.radius"
     private let glideKey = "locus.glide.enabled"
     private let loopRouteKey = "locus.route.loop"
+    private let routeModeKey = "locus.route.mode"
+    private let routeUseOwnSpeedKey = "locus.route.useOwnSpeed"
+    private let routeSpeedKey = "locus.route.speedKmh"
+    private let routeVariationKey = "locus.route.variation"
+    private let routeSnapKey = "locus.route.snapToRoads"
+    private let routePauseKey = "locus.route.pauseAtWaypoints"
+    private let routeDwellKey = "locus.route.dwellSeconds"
 
     init() {
         favorites = SavedPlace.load(key: favoritesKey)
@@ -175,6 +211,19 @@ final class SpoofSession: ObservableObject {
         glideOnTeleport = UserDefaults.standard.bool(forKey: glideKey)
         loopRoute = UserDefaults.standard.bool(forKey: loopRouteKey)
         customSpeedKmh = TravelMode.drive.defaultKmh
+
+        let savedModeRaw = UserDefaults.standard.string(forKey: routeModeKey) ?? TravelMode.drive.rawValue
+        let initialRouteMode = TravelMode(rawValue: savedModeRaw) ?? .drive
+        routeTravelMode = initialRouteMode
+        routeUseOwnSpeed = UserDefaults.standard.bool(forKey: routeUseOwnSpeedKey)
+        let savedRouteSpeed = UserDefaults.standard.double(forKey: routeSpeedKey)
+        routeSpeedKmh = savedRouteSpeed > 0 ? savedRouteSpeed : initialRouteMode.defaultKmh
+        routeSpeedVariation = UserDefaults.standard.object(forKey: routeVariationKey) as? Bool ?? true
+        routeSnapToRoads = UserDefaults.standard.object(forKey: routeSnapKey) as? Bool ?? true
+        routePauseAtWaypoints = UserDefaults.standard.bool(forKey: routePauseKey)
+        let savedDwell = UserDefaults.standard.double(forKey: routeDwellKey)
+        routeWaypointDwellSeconds = savedDwell > 0 ? savedDwell : 5.0
+
         locationKeeper.onCoordinateUpdate = { [weak self] coord in
             Task { @MainActor in
                 self?.realCoordinatePublished = coord
@@ -196,6 +245,17 @@ final class SpoofSession: ObservableObject {
 
     var displaySpeedKmh: Int {
         Int(round(effectiveSpeedMetersPerSecond * 3.6))
+    }
+
+    var effectiveRouteSpeedMetersPerSecond: CLLocationSpeed {
+        if routeUseOwnSpeed {
+            return max(0.5, routeSpeedKmh / 3.6)
+        }
+        return routeTravelMode.baseSpeed
+    }
+
+    var displayRouteSpeedKmh: Int {
+        Int(round(effectiveRouteSpeedMetersPerSecond * 3.6))
     }
 
     var isSpoofing: Bool {
@@ -340,7 +400,12 @@ final class SpoofSession: ObservableObject {
         isRecording = false
     }
 
-    func followRoute(_ coordinates: [CLLocationCoordinate2D], pairing: PairingStore, loop: Bool? = nil) {
+    func followRoute(
+        _ coordinates: [CLLocationCoordinate2D],
+        waypoints: [CLLocationCoordinate2D] = [],
+        pairing: PairingStore,
+        loop: Bool? = nil
+    ) {
         guard pairing.hasPairingFile, coordinates.count >= 2 else { return }
         routeTask?.cancel()
         glideTask?.cancel()
@@ -365,9 +430,12 @@ final class SpoofSession: ObservableObject {
 
                     let distance = CLLocation(latitude: previous.latitude, longitude: previous.longitude)
                         .distance(from: CLLocation(latitude: next.latitude, longitude: next.longitude))
-                    let baseSpeed = await MainActor.run { self.effectiveSpeedMetersPerSecond }
-                    let speed = max(0.8, baseSpeed * Double.random(in: 0.90...1.10))
-                    let stepMeters: CLLocationDistance = min(20, max(4, speed * 0.5))
+                    let (baseSpeed, varySpeed, pauseAtWP, dwellSeconds) = await MainActor.run {
+                        (self.effectiveRouteSpeedMetersPerSecond, self.routeSpeedVariation, self.routePauseAtWaypoints, self.routeWaypointDwellSeconds)
+                    }
+                    let factor = varySpeed ? Double.random(in: 0.90...1.10) : 1.0
+                    let speed = max(0.5, baseSpeed * factor)
+                    let stepMeters: CLLocationDistance = min(25, max(4, speed * 0.5))
                     let steps = max(1, Int(ceil(distance / stepMeters)))
                     for i in 1...steps {
                         if Task.isCancelled { break }
@@ -384,6 +452,16 @@ final class SpoofSession: ObservableObject {
                         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                         await MainActor.run {
                             self.apply(coord, pairing: pairing, markRecent: false)
+                        }
+                    }
+
+                    if pauseAtWP && dwellSeconds > 0 && !Task.isCancelled {
+                        let nextLoc = CLLocation(latitude: next.latitude, longitude: next.longitude)
+                        let hitWaypoint = waypoints.contains {
+                            nextLoc.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) < 15
+                        }
+                        if hitWaypoint {
+                            try? await Task.sleep(nanoseconds: UInt64(dwellSeconds * 1_000_000_000))
                         }
                     }
                     previous = next
@@ -491,8 +569,12 @@ final class SpoofSession: ObservableObject {
             }
             beginBackground()
             locationKeeper.start()
-            startResend(pairing: pairing)
-            startHealth(pairing: pairing)
+            if resendTimer == nil {
+                startResend(pairing: pairing)
+            }
+            if healthTimer == nil {
+                startHealth(pairing: pairing)
+            }
             if markRecent {
                 pushRecent(coordinate)
             }

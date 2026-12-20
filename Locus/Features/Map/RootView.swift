@@ -4,7 +4,9 @@ import NetworkExtension
 struct RootView: View {
     @EnvironmentObject private var session: SpoofSession
     @EnvironmentObject private var pairing: PairingStore
+    @StateObject private var updater = UpdateChecker.shared
     @State private var selectedTab: AppTab = .teleport
+    @State private var showUpdateOnboarding = false
 
     private var isMapTab: Bool {
         selectedTab == .teleport || selectedTab == .joystick || selectedTab == .route
@@ -42,6 +44,20 @@ struct RootView: View {
         .onChange(of: selectedTab) { _, newTab in
             if newTab != .joystick && session.joystickActive {
                 session.stopJoystick()
+            }
+        }
+        .task {
+            await updater.checkForUpdates(manual: false)
+            if updater.availableRelease != nil {
+                showUpdateOnboarding = true
+            }
+        }
+        .sheet(isPresented: $showUpdateOnboarding) {
+            if let release = updater.availableRelease {
+                UpdateOnboardingSheet(release: release) {
+                    updater.skip(version: release.version)
+                    showUpdateOnboarding = false
+                }
             }
         }
         .alert("Locus", isPresented: Binding(

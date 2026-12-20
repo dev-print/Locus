@@ -15,6 +15,7 @@ struct MapHomeView: View {
     @FocusState private var searchFocused: Bool
 
     @State private var waypoints: [CLLocationCoordinate2D] = []
+    @State private var pendingRoutePoint: CLLocationCoordinate2D?
     @State private var routeCoords: [CLLocationCoordinate2D] = []
     @State private var isRouting = false
     @State private var showRouteSheet = false
@@ -48,7 +49,7 @@ struct MapHomeView: View {
         guard path.count > 1 else { return 0 }
         return RouteBuilder.estimatedMinutes(
             for: path,
-            speedMetersPerSecond: session.effectiveSpeedMetersPerSecond
+            speedMetersPerSecond: session.effectiveRouteSpeedMetersPerSecond
         )
     }
 
@@ -131,6 +132,22 @@ struct MapHomeView: View {
                                     .frame(width: 16, height: 16)
                                     .overlay(Circle().stroke(.white, lineWidth: 2.5))
                                     .shadow(color: Color.black.opacity(0.22), radius: 3, y: 1)
+                            }
+                        }
+
+                        if let pending = pendingRoutePoint {
+                            Annotation("", coordinate: pending) {
+                                ZStack {
+                                    Circle()
+                                        .fill(LocusTheme.accent.opacity(0.18))
+                                        .frame(width: 28, height: 28)
+                                    Circle()
+                                        .stroke(LocusTheme.accent, style: StrokeStyle(lineWidth: 2.5, dash: [4, 3]))
+                                        .frame(width: 28, height: 28)
+                                    Circle()
+                                        .fill(LocusTheme.accent)
+                                        .frame(width: 9, height: 9)
+                                }
                             }
                         }
                     }
@@ -380,14 +397,22 @@ struct MapHomeView: View {
             searchField(placeholder: "Search to add a point")
 
             HStack {
-                if routePointCount == 0 {
-                    Text("Tap map to add waypoints")
+                if let pending = pendingRoutePoint {
+                    Text("Selected: \(SpoofSession.coordinateLabel(pending))")
+                        .font(.subheadline.weight(.medium).monospacedDigit())
+                        .foregroundStyle(LocusTheme.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                } else if routePointCount == 0 {
+                    Text("Tap map, then press Add point")
                         .font(.subheadline)
                         .foregroundStyle(LocusTheme.textSecondary)
                 } else {
-                    Text("\(routePointCount) \(routePointCount == 1 ? "point" : "points") · Real-world time ≈ \(estimatedMinutes) min")
+                    Text("\(routePointCount) \(routePointCount == 1 ? "point" : "points") · \(session.displayRouteSpeedKmh) km/h · ≈ \(estimatedMinutes) min")
                         .font(.subheadline)
                         .foregroundStyle(LocusTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 Spacer()
                 if session.isRoutePlaying {
@@ -408,15 +433,17 @@ struct MapHomeView: View {
                     searchFocused = false
                     if let parsed = CoordinateParser.parse(searchText) {
                         addWaypoint(parsed)
+                        pendingRoutePoint = nil
                         searchText = ""
                         search.query = ""
-                    } else if let pin = session.pin {
-                        addWaypoint(pin)
+                    } else if let pending = pendingRoutePoint {
+                        addWaypoint(pending)
+                        pendingRoutePoint = nil
                     } else {
                         showRouteSheet = true
                     }
                 }
-                .buttonStyle(LocusSecondaryButtonStyle())
+                .buttonStyle(LocusSecondaryButtonStyle(isSelected: pendingRoutePoint != nil))
 
                 Button(isRouting ? "Building…" : "Preview") {
                     buildMultiWaypointRoute()
@@ -450,7 +477,13 @@ struct MapHomeView: View {
                     submitSearch()
                 }
                 .onChange(of: searchText) { _, value in
-                    search.query = value
+                    // Skip network search when pasting numeric coordinates.
+                    if CoordinateParser.parse(value) != nil {
+                        search.query = ""
+                        search.results = []
+                    } else {
+                        search.query = value
+                    }
                 }
 
             if !searchText.isEmpty {
@@ -526,7 +559,8 @@ struct MapHomeView: View {
     private func handleMapTap(at point: CGPoint, proxy: MapProxy) {
         guard let coord = proxy.convert(point, from: .local) else { return }
         if activeTab == .route {
-            addWaypoint(coord)
+            // Only place a pending pin — user confirms by tapping "Add point".
+            pendingRoutePoint = coord
         } else {
             session.pin = coord
             pinPlaceName = nil
@@ -544,7 +578,8 @@ struct MapHomeView: View {
         searchFocused = false
         if let parsed = CoordinateParser.parse(searchText) {
             if activeTab == .route {
-                addWaypoint(parsed)
+                pendingRoutePoint = parsed
+                centerMap(on: parsed, meters: 1400)
             } else {
                 session.pin = parsed
                 centerMap(on: parsed)
@@ -565,7 +600,8 @@ struct MapHomeView: View {
                 let title = item.name ?? completion.title
                 await MainActor.run {
                     if activeTab == .route {
-                        addWaypoint(coord)
+                        pendingRoutePoint = coord
+                        centerMap(on: coord, meters: 1400)
                     } else {
                         session.pin = coord
                         pinPlaceName = title
@@ -608,9 +644,16 @@ struct MapHomeView: View {
             return
         }
         isRouting = true
+        let snap = session.routeSnapToRoads
+        let mode = session.routeTravelMode
         Task {
             do {
-                let coords = try await RouteBuilder.multiWaypointRoute(waypoints: waypoints, mode: session.travelMode)
+                let coords: [CLLocationCoordinate2D]
+                if snap {
+                    coords = try await RouteBuilder.multiWaypointRoute(waypoints: waypoints, mode: mode)
+                } else {
+                    coords = RouteBuilder.sample(coordinates: waypoints, every: 15)
+                }
                 await MainActor.run {
                     routeCoords = coords
                     isRouting = false
@@ -626,7 +669,6 @@ struct MapHomeView: View {
 
     private func playRoute() {
         if routeCoords.count < 2 && waypoints.count >= 2 {
-            // Build quickly or follow direct interpolated waypoints.
             let direct = RouteBuilder.sample(coordinates: waypoints, every: 12)
             routeCoords = direct
         }
@@ -635,7 +677,7 @@ struct MapHomeView: View {
             return
         }
         showRouteSheet = false
-        session.followRoute(routeCoords, pairing: pairing)
+        session.followRoute(routeCoords, waypoints: waypoints, pairing: pairing)
     }
 
     private func reverseRoute() {
@@ -646,6 +688,7 @@ struct MapHomeView: View {
     private func clearRoute() {
         waypoints.removeAll()
         routeCoords.removeAll()
+        pendingRoutePoint = nil
     }
 
     private func importRouteFile(_ url: URL) {

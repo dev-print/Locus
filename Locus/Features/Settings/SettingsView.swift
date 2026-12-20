@@ -13,6 +13,8 @@ struct SettingsView: View {
     @State private var showNameEasterEgg = false
     @State private var tunnelIP = TunnelConfig.targetIP
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
+    @StateObject private var updater = UpdateChecker.shared
+    @State private var showUpdateSheet = false
     @Environment(\.scenePhase) private var scenePhase
 
     private var supportsOnDevicePairing: Bool {
@@ -130,6 +132,48 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section("Updates") {
+                    HStack {
+                        Text("Current version")
+                        Spacer()
+                        Text(appVersion)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button {
+                        Task {
+                            await updater.checkForUpdates(manual: true)
+                            if updater.availableRelease != nil {
+                                showUpdateSheet = true
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Label(
+                                updater.isChecking ? "Checking GitHub…" : "Check for updates",
+                                systemImage: "arrow.triangle.2.circlepath.circle"
+                            )
+                            Spacer()
+                            if updater.isChecking {
+                                ProgressView()
+                            } else if updater.availableRelease != nil {
+                                Text("Update")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(LocusTheme.accent))
+                            }
+                        }
+                    }
+                    .disabled(updater.isChecking)
+
+                    if let statusMessage = updater.statusMessage {
+                        Text(statusMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: appVersion)
                     LabeledContent("Engine", value: "idevice DVT location simulation")
@@ -139,17 +183,24 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Button {
-                        showNameEasterEgg = true
-                    } label: {
-                        Text("locus, n. — a place. From the Latin for where you are.")
-                            .font(.footnote.italic())
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                    VStack(spacing: 6) {
+                        Button {
+                            showNameEasterEgg = true
+                        } label: {
+                            Text("locus, n. — a place. From the Latin for where you are.")
+                                .font(.footnote.italic())
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("the2use")
+                            .font(.caption2.weight(.semibold))
+                            .tracking(1.6)
+                            .foregroundStyle(LocusTheme.textSecondary.opacity(0.65))
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -185,6 +236,14 @@ struct SettingsView: View {
             }
             .fullScreenCover(isPresented: $showNameEasterEgg) {
                 LocusEasterEggView()
+            }
+            .sheet(isPresented: $showUpdateSheet) {
+                if let release = updater.availableRelease {
+                    UpdateOnboardingSheet(release: release) {
+                        updater.skip(version: release.version)
+                        showUpdateSheet = false
+                    }
+                }
             }
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
@@ -326,5 +385,237 @@ struct PlacesView: View {
                     .foregroundStyle(LocusTheme.textSecondary)
             }
         }
+    }
+}
+
+// MARK: - GitHub Release Update Checker & Onboarding
+
+struct GitHubReleaseInfo: Identifiable, Equatable {
+    var id: String { tagName }
+    let tagName: String
+    let version: String
+    let title: String
+    let body: String
+    let publishedAt: String
+    let htmlURL: URL
+    let ipaURL: URL?
+
+    var highlights: [String] {
+        body
+            .components(separatedBy: .newlines)
+            .map { line in
+                line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: #"^[-*•]\s*"#, with: "", options: .regularExpression)
+            }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .prefix(8)
+            .map { $0 }
+    }
+}
+
+@MainActor
+final class UpdateChecker: ObservableObject {
+    static let shared = UpdateChecker()
+
+    @Published var isChecking = false
+    @Published var availableRelease: GitHubReleaseInfo?
+    @Published var statusMessage: String?
+
+    private let repo = "dev-print/Locus"
+    private let skippedVersionKey = "locus.update.skippedVersion"
+
+    var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    }
+
+    func checkForUpdates(manual: Bool = false) async {
+        guard !isChecking else { return }
+        isChecking = true
+        if manual { statusMessage = nil }
+        defer { isChecking = false }
+
+        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else { return }
+        var request = URLRequest(url: url)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 10
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                if manual { statusMessage = "No published release found yet." }
+                return
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tag = json["tag_name"] as? String,
+                  let htmlString = json["html_url"] as? String,
+                  let htmlURL = URL(string: htmlString) else {
+                if manual { statusMessage = "Unable to read release info." }
+                return
+            }
+
+            let remoteVersion = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            let title = (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (json["body"] as? String) ?? ""
+            let publishedAt = (json["published_at"] as? String) ?? ""
+
+            var ipaURL: URL?
+            if let assets = json["assets"] as? [[String: Any]] {
+                for asset in assets {
+                    if let name = asset["name"] as? String,
+                       name.lowercased().hasSuffix(".ipa"),
+                       let dl = asset["browser_download_url"] as? String,
+                       let parsed = URL(string: dl) {
+                        ipaURL = parsed
+                        break
+                    }
+                }
+            }
+
+            let info = GitHubReleaseInfo(
+                tagName: tag,
+                version: remoteVersion,
+                title: (title?.isEmpty == false ? title! : "Locus \(tag)"),
+                body: body,
+                publishedAt: String(publishedAt.prefix(10)),
+                htmlURL: htmlURL,
+                ipaURL: ipaURL
+            )
+
+            if Self.isVersion(remoteVersion, newerThan: currentVersion) {
+                let skipped = UserDefaults.standard.string(forKey: skippedVersionKey)
+                if manual || skipped != remoteVersion {
+                    availableRelease = info
+                    statusMessage = "New update \(tag) available."
+                }
+            } else {
+                availableRelease = nil
+                if manual {
+                    statusMessage = "You're up to date (\(currentVersion))."
+                }
+            }
+        } catch {
+            if manual {
+                statusMessage = "Couldn't check for updates right now."
+            }
+        }
+    }
+
+    func skip(version: String) {
+        UserDefaults.standard.set(version, forKey: skippedVersionKey)
+        availableRelease = nil
+    }
+
+    private static func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
+        let a = lhs.split(separator: ".").compactMap { Int($0) }
+        let b = rhs.split(separator: ".").compactMap { Int($0) }
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
+    }
+}
+
+struct UpdateOnboardingSheet: View {
+    let release: GitHubReleaseInfo
+    var onSkip: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    ZStack {
+                        Circle()
+                            .fill(LocusTheme.accent.opacity(0.14))
+                            .frame(width: 76, height: 76)
+                        Image(systemName: "arrow.down.app.fill")
+                            .font(.system(size: 36, weight: .semibold))
+                            .foregroundStyle(LocusTheme.accent)
+                    }
+                    .padding(.top, 12)
+
+                    VStack(spacing: 6) {
+                        Text("Update Available")
+                            .font(.title2.bold())
+                            .foregroundStyle(LocusTheme.textPrimary)
+                        Text(release.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(LocusTheme.accent)
+                        if !release.publishedAt.isEmpty {
+                            Text("Released \(release.publishedAt)")
+                                .font(.caption)
+                                .foregroundStyle(LocusTheme.textSecondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("What's New")
+                            .font(.headline)
+                            .foregroundStyle(LocusTheme.textPrimary)
+
+                        if release.highlights.isEmpty {
+                            Text("Includes bug fixes, performance improvements, and the latest IPA build from GitHub.")
+                                .font(.subheadline)
+                                .foregroundStyle(LocusTheme.textSecondary)
+                        } else {
+                            ForEach(release.highlights, id: \.self) { item in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(LocusTheme.accent)
+                                        .font(.subheadline)
+                                        .padding(.top, 2)
+                                    Text(item)
+                                        .font(.subheadline)
+                                        .foregroundStyle(LocusTheme.textPrimary)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .locusGlass(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+
+                    VStack(spacing: 10) {
+                        Button {
+                            openURL(release.ipaURL ?? release.htmlURL)
+                        } label: {
+                            Label(
+                                release.ipaURL != nil ? "Download & Install IPA" : "Open Release on GitHub",
+                                systemImage: "arrow.down.circle.fill"
+                            )
+                        }
+                        .buttonStyle(LocusPrimaryButtonStyle())
+
+                        if release.ipaURL != nil {
+                            Button("View release notes on GitHub") {
+                                openURL(release.htmlURL)
+                            }
+                            .buttonStyle(LocusSecondaryButtonStyle())
+                        }
+
+                        Button("Skip this version", role: .cancel) {
+                            onSkip()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(LocusTheme.textSecondary)
+                        .padding(.top, 4)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Later") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
