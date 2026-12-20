@@ -25,8 +25,8 @@ enum LocusTheme {
 
     static let border = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor.white.opacity(0.18)
-            : UIColor.white.opacity(0.65)
+            ? UIColor.white.withAlphaComponent(0.18)
+            : UIColor.white.withAlphaComponent(0.65)
     })
 
     static let textPrimary = Color(uiColor: UIColor { traits in
